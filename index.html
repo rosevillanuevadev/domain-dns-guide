@@ -1,0 +1,771 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Domain Connection and DNS</title>
+<style>
+body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:860px;margin:40px auto;padding:0 24px;color:#1e1e1e;line-height:1.55;font-size:15px}
+h1{font-size:28px;margin-bottom:4px}h2{margin-top:36px;font-size:22px}h3{font-size:17px;margin-top:24px}
+.note{color:#666;font-size:13px;margin-bottom:28px}
+table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}
+th,td{border:1px solid #ccc;padding:7px 9px;text-align:left;vertical-align:top}th{background:#f3f3f3}
+figure{margin:0}code,pre{background:#f4f4f4;border-radius:4px;font-size:12.5px}code{padding:1px 4px}pre{padding:14px;overflow-x:auto;white-space:pre-wrap}
+blockquote{border-left:4px solid #bbb;margin:12px 0;padding:4px 16px;color:#333}
+body > div[style*="background-color:#e"]{padding:12px 16px;border-radius:6px;margin:14px 0}
+.redacted{background:#d9d9d9;color:#555;border-radius:6px;padding:40px 16px;text-align:center;font-style:italic;margin:16px 0}
+hr{border:0;border-top:1px solid #ddd;margin:32px 0}
+</style></head><body>
+<h1>Domain Connection and DNS</h1>
+<p class="note">Internal support guide, shared as a writing sample. The company name, role titles, internal tools and screenshots are replaced with bracketed placeholders.</p>
+<p>Use this guide for tickets where the user wants to connect a domain they own elsewhere, update DNS records, set up subdomain DNS, or troubleshoot a domain that is not loading after a DNS change. Most of this work is self-serve in the user’s accounts, so the job is to set the right method, read DNS status in [internal domain tool], and set propagation expectations. [internal domain tool] is read-only for [agents].</p>
+
+<ol><li><a href="#scope-markers-summary">Scope markers summary</a></li><li><a href="#key-terms">Key terms</a></li><li><a href="#decision-table">Decision Table</a></li><li><a href="#what-is-happening">What is happening</a></li><li><a href="#nameserver-based-connection">Nameserver-based connection</a></li><li><a href="#a-record-connection">"A record" connection</a></li><li><a href="#connection-configurations">Connection configurations</a></li><li><a href="#dns-record-types">DNS record types</a></li><li><a href="#dns-propagation">DNS propagation</a></li><li><a href="#ipv6-and-aaaa-records">IPv6 and AAAA records</a></li><li><a href="#subdomain-dns">Subdomain DNS</a></li><li><a href="#default-dns-records-for-external-hosts">Default DNS records for external hosts</a></li><li><a href="#cloudflare-proxy">Cloudflare proxy and [hosting company]</a></li><li><a href="#site-redirect-vs-domain-forwarding">Site redirect vs domain forwarding</a></li><li><a href="#quick-reference">Quick Reference</a></li></ol>
+
+<h2 id="scope-markers-summary">Scope markers summary</h2>
+
+<figure>
+<table>
+<thead>
+<tr>
+<th>Scope marker</th>
+<th>What it means in this guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>[agent] can handle</td>
+<td>Explain how connection and DNS work, read nameservers and DNS records in [internal domain tool], and guide the self-serve connection, record, redirect, and forwarding steps.</td>
+</tr>
+<tr>
+<td>[agent] investigates, may escalate</td>
+<td>Confirm DNS state in [internal domain tool] and guide the fix; escalate if the site still does not resolve after correct records and full propagation, or the issue needs a tool [agents] do not have.</td>
+</tr>
+<tr>
+<td>Requires escalation</td>
+<td>Anything needing a write action [agents] cannot perform, or a confirmed platform-side DNS fault after records are correct.</td>
+</tr>
+</tbody>
+</table>
+</figure>
+
+<h2 id="key-terms">Key terms</h2>
+
+<figure>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Nameserver (NS)</td>
+<td>The servers that decide where a domain’s DNS is managed. Pointing NS to [hosting company] moves DNS management here.</td>
+</tr>
+<tr>
+<td>A record</td>
+<td>Points a domain to an IPv4 address. Used to connect without changing nameservers.</td>
+</tr>
+<tr>
+<td>CNAME</td>
+<td>Points a name (for example www) at another name rather than an IP.</td>
+</tr>
+<tr>
+<td>Connect (map)</td>
+<td>Point a domain registered elsewhere at a [hosting company] site, keeping registration with the current registrar.</td>
+</tr>
+<tr>
+<td>Propagation</td>
+<td>The up-to-72-hour spread of a DNS change across the internet.</td>
+</tr>
+</tbody>
+</table>
+</figure>
+
+<h2 id="decision-table">Decision Table</h2>
+
+<figure>
+<table>
+<thead>
+<tr>
+<th>Scenario</th>
+<th>What to check</th>
+<th>Action</th>
+<th>Scope marker</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>“Connect my domain to my site”</td>
+<td>[internal domain tool]: Current Nameservers; registrar</td>
+<td>Guide nameserver or A-record method. See <a href="#nameserver-based-connection">Nameserver-based connection</a> / <a href="#a-record-connection">A record connection</a></td>
+<td>[agent] can handle</td>
+</tr>
+<tr>
+<td>“Which method should I use?”</td>
+<td>Does the user need to keep email / use Cloudflare?</td>
+<td>Nameserver (recommended) vs A record. See <a href="#connection-configurations">Connection configurations</a></td>
+<td>[agent] can handle</td>
+</tr>
+<tr>
+<td>“How do I add/change a DNS record?”</td>
+<td>[internal domain tool]: Public / [hosting company] DNS records</td>
+<td>Guide the record edit. See <a href="#dns-record-types">DNS record types</a></td>
+<td>[agent] can handle</td>
+</tr>
+<tr>
+<td>“I changed it but nothing happened”</td>
+<td>[internal domain tool]: records correct? when changed?</td>
+<td>Set propagation expectation. See <a href="#dns-propagation">DNS propagation</a></td>
+<td>[agent] can handle</td>
+</tr>
+<tr>
+<td>“Site won’t load after connecting”</td>
+<td>[internal domain tool]: NS, A records, stray AAAA</td>
+<td>Fix records / remove AAAA / wait. See <a href="#ipv6-and-aaaa-records">IPv6 and AAAA records</a></td>
+<td>[agent] investigates, may escalate</td>
+</tr>
+<tr>
+<td>“Set up a subdomain”</td>
+<td>[internal domain tool]: subdomain records</td>
+<td>Guide CNAME/A/NS for the subdomain. See <a href="#subdomain-dns">Subdomain DNS</a></td>
+<td>[agent] investigates, may escalate</td>
+</tr>
+<tr>
+<td>“What records does my host need?”</td>
+<td>The user’s external host</td>
+<td>Refer to the host + connection screen. See <a href="#default-dns-records-for-external-hosts">Default DNS records for external hosts</a></td>
+<td>[agent] can handle</td>
+</tr>
+<tr>
+<td>“I use Cloudflare”</td>
+<td>[internal domain tool]: Cloudflare nameservers</td>
+<td>Root/first-level subdomain; DNS-only for SSL. See <a href="#cloudflare-proxy">Cloudflare proxy and [hosting company]</a></td>
+<td>[agent] investigates, may escalate</td>
+</tr>
+<tr>
+<td>“Redirect my domain/address”</td>
+<td>Custom domain vs *.[hosting-company].com</td>
+<td>Forward a domain vs Site Redirect. See <a href="#site-redirect-vs-domain-forwarding">Site redirect vs domain forwarding</a></td>
+<td>[agent] can handle</td>
+</tr>
+</tbody>
+</table>
+</figure>
+
+<hr />
+
+<h2 id="what-is-happening">What is happening</h2>
+
+<p><strong>Scope: [agent] can handle (explain).</strong> Users mix up three different things - registering, transferring, and connecting a domain - and they confuse nameservers with DNS records. Sorting that out up front prevents most wrong turns.</p>
+
+<div style="background-color:#f5f4f0;padding:24px 12px;border-radius:8px;font-family:inherit;text-align:center">
+<div style="font-size:13px;font-weight:700;color:#333333;margin-bottom:14px">Connection / DNS ticket - routing by what the user wants</div>
+<div style="display:inline-block;background-color:#4A90D9;color:#ffffff;font-size:12px;font-weight:700;border-radius:8px;padding:8px 14px">User owns a domain elsewhere, or a connected domain is not working</div>
+<div style="width:2px;height:20px;background-color:#bbbbbb;margin:6px auto"></div>
+<div style="display:inline-block;background-color:#F5A623;color:#ffffff;font-size:11px;font-weight:600;border-radius:8px;padding:8px 14px">Open [internal domain tool] → read Current Nameservers and the DNS records</div>
+<div style="width:2px;height:20px;background-color:#bbbbbb;margin:6px auto"></div>
+<table style="width:100%;border-collapse:collapse;border:0;margin-top:6px">
+<tbody>
+<tr>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Connect - nameserver method</div>
+<div style="border:1px solid #2E7D32;border-radius:8px;overflow:hidden">
+<div style="background-color:#2E7D32;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] CAN HANDLE</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Point NS to ns1/2/3.[hosting-company].com; [hosting company] manages DNS</div>
+</div>
+</td>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Connect - A record method</div>
+<div style="border:1px solid #2E7D32;border-radius:8px;overflow:hidden">
+<div style="background-color:#2E7D32;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] CAN HANDLE</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Keep NS elsewhere; set A records + www CNAME from the connection screen</div>
+</div>
+</td>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Subdomain</div>
+<div style="border:1px solid #F9A825;border-radius:8px;overflow:hidden">
+<div style="background-color:#F9A825;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] INVESTIGATES</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Connect via CNAME / A / NS, independent of the root domain</div>
+</div>
+</td>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Not loading after connect</div>
+<div style="border:1px solid #F9A825;border-radius:8px;overflow:hidden">
+<div style="background-color:#F9A825;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] INVESTIGATES</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Check NS/A records, remove stray AAAA, allow up to 72h propagation</div>
+</div>
+</td>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Cloudflare proxied</div>
+<div style="border:1px solid #F9A825;border-radius:8px;overflow:hidden">
+<div style="background-color:#F9A825;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] INVESTIGATES</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Root or first-level subdomain; set DNS-only for SSL, then re-enable proxy</div>
+</div>
+</td>
+<td style="border:0;vertical-align:top;text-align:center;padding:5px;width:16.6%">
+<div style="font-size:9px;font-weight:600;color:#555555;margin-bottom:6px">Redirect / forward</div>
+<div style="border:1px solid #2E7D32;border-radius:8px;overflow:hidden">
+<div style="background-color:#2E7D32;color:#ffffff;font-size:9px;font-weight:700;padding:4px">[agent] CAN HANDLE</div>
+<div style="background-color:#ffffff;color:#333333;font-size:9px;padding:6px;line-height:1.35">Site Redirect for a .[hosting-company].com address; Forward a domain for a custom domain</div>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+<div style="margin-top:16px;font-size:9px;color:#555555"><span style="margin:0 8px"><span style="color:#4A90D9">■</span> Start</span><span style="margin:0 8px"><span style="color:#F5A623">■</span> Check</span><span style="margin:0 8px"><span style="color:#2E7D32">■</span> [agent] can handle</span><span style="margin:0 8px"><span style="color:#F9A825">■</span> [agent] investigates</span></div>
+</div>
+
+<ul><li><strong>Register</strong> - buy a new domain through [hosting company]. </li>
+
+<li><strong>Transfer</strong> - move an existing domain’s registration to [hosting company] (see the related Domain Transfers guide). </li>
+
+<li><strong>Connect</strong> - keep the domain registered where it is and point it at the [hosting company] site. This guide is about connecting and managing DNS.</li>
+
+<li><strong>Nameservers vs A records.</strong> A domain’s nameservers decide where its DNS is managed. Pointing nameservers to [hosting company] hands DNS management to [hosting company]. Alternatively, the user keeps their nameservers where they are and adds A records (and a www CNAME) that point the domain at [hosting company] - DNS then stays managed at the registrar.</li>
+
+<li><strong>DNS changes are not instant </strong>- they take up to 72 hours to propagate.</li>
+</ul>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Connect an existing domain - the overview of connecting a domain you own.</li>
+<li>[hosting company] guide: Connecting vs transferring a domain name - share when the user is unsure which they need.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="nameserver-based-connection">Nameserver-based connection</h2>
+
+<p><strong>Scope: [agent] can handle.</strong> This is the recommended way to connect a domain: the user points the domain’s nameservers to [hosting company], and [hosting company] manages all DNS from then on.</p>
+
+<p><strong>Automatic setup.</strong> Some registrars (for example GoDaddy) support automatic setup: [hosting company] detects the registrar and shows a one-click option that sends the user to the registrar to confirm the connection. If the user sees this option, it is the simplest path. If not, guide the manual nameserver steps below.</p>
+
+<p><strong>What to check</strong></p>
+
+<ol><li>Open [internal domain tool] and read <strong>Current Nameservers</strong> for the domain.</li>
+
+<li>For a [hosting company]-managed connection they should be exactly <code>ns1.[hosting-company].com</code>, <code>ns2.[hosting-company].com</code>, <code>ns3.[hosting-company].com</code>, with the old ones removed.</li>
+
+<li>If they are still the registrar’s or another provider’s nameservers, the change has not been made or has not propagated yet.</li>
+</ol>
+
+<div class="redacted">[hidden, screenshot of internal tool]</div>
+
+<h3 id="common-scenarios"><strong>Common scenarios</strong></h3>
+
+<p><strong>Scenario 1 - user wants to connect their domain and is willing to change nameservers.</strong></p>
+
+<ol><li>Confirm the domain is registered elsewhere and the user can sign in to that registrar.</li>
+
+<li>Guide them: on [hosting company], Upgrades → Domains → Add a domain → Use a domain I own → Connect your site address.</li>
+
+<li>Have them set the domain’s nameservers at the registrar to <code>ns1.[hosting-company].com</code>, <code>ns2.[hosting-company].com</code>, <code>ns3.[hosting-company].com</code>, removing the old ones.</li>
+
+<li>Have them select Verify Connection; set the expectation that it can take up to 72 hours (status shows Verifying, then Active).</li>
+</ol>
+
+<p><strong>Scenario 2 - the user has email on the domain.</strong></p>
+
+<ol><li>Warn the user that moving nameservers to [hosting company] moves DNS here, which can stop existing email.</li>
+
+<li>If they want to keep that email, either add the email provider’s MX (and SPF/TXT) records in the [hosting company] DNS before changing nameservers, or use the A record method instead (see <a href="#a-record-connection">A record connection</a>).</li>
+
+<li>Confirm which they prefer before they change nameservers.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for reaching out about connecting your domain. The recommended way is to point your domain’s name servers to [hosting company] - set them to ns1.[hosting-company].com, ns2.[hosting-company].com, and ns3.[hosting-company].com at your current registrar, removing the old ones. </em></p>
+
+<p><em>After that, it can take up to 72 hours to take effect, and your domain status will move from Verifying to Active. One thing to check first: if you use email on this domain, changing name servers can interrupt it, so let me know and I will make sure we keep your email working.</em></p>
+</blockquote>
+
+<div style="background-color:#e6f2fb">
+<p><strong>When to escalate:</strong> if the nameservers are correct and propagation has fully passed (72 hours) but the domain still will not connect or load, escalate to a [senior agent] with the domain and the current [internal domain tool] nameserver/DNS state.</p>
+</div>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Connect an existing domain - the nameserver connection steps.</li>
+<li>[hosting company] guide: Change a domain’s name servers - for changing nameservers on any domain, whether registered at [hosting company] or elsewhere.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="a-record-connection">"A record" connection</h2>
+
+<p><strong>Scope: [agent] can handle.</strong> The alternative method: the user keeps their nameservers where they are and points the domain at [hosting company] with A records plus a www CNAME. DNS stays managed at the registrar. Use it when nameservers cannot change, the user must keep existing email running, or they use Cloudflare.</p>
+
+<p><strong>What to check</strong></p>
+
+<ol><li>Open [internal domain tool] and read the <strong>Public DNS records</strong> table - the root A records and the www CNAME.</li>
+
+<li>Compare the A records against the current values shown on the user’s connection screen.</li>
+
+<li>Note the IP values come from the connection screen and <strong>are not static</strong> - do not quote a fixed IP from memory; have the user read the current values from their connection screen.</li>
+</ol>
+
+<div class="redacted">[hidden, screenshot of internal tool]</div>
+
+<h3 id="common-scenarios"><strong>Common scenarios</strong></h3>
+
+<p><strong>Scenario 1 - user cannot change nameservers, or must keep email running.</strong></p>
+
+<ol><li>Confirm why nameservers cannot move (registrar restriction, existing email, or Cloudflare).</li>
+
+<li>On [hosting company], have them start the connection and choose the A-record (advanced) option to reveal the current A records and <code>www</code> CNAME.</li>
+
+<li>Have them replace the root A records at their registrar with the values shown, and add the <code>www</code> CNAME.</li>
+
+<li>Set the up-to-72-hour propagation expectation; existing email and other records stay untouched.</li>
+</ol>
+
+<p><strong>Scenario 2 - “I set A records a while ago and the site stopped loading.”</strong></p>
+
+<ol><li>In [internal domain tool], check whether the A records still match the current connection-screen values.</li>
+
+<li>Because the IPs can change over time, an old A record can go stale - have the user read the current values from the connection screen and update.</li>
+
+<li>If they would rather not maintain A records, recommend switching to the nameserver method.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for letting me know you would like to keep managing DNS at your current provider. You can connect using A records instead of name servers. In your [hosting company] domain settings, start the connection and choose the option to use A records - that screen shows the exact records to add. </em></p>
+
+<p><em>Copy those A records and the www CNAME into your registrar’s DNS, then allow up to 72 hours. One note: these IP values can change over time, so if the site ever stops loading later, check that screen again for the current values.</em></p>
+</blockquote>
+
+<div style="background-color:#e6f2fb">
+<p><strong>When to escalate:</strong> if the A records match the current connection-screen values and propagation has passed but the site does not load, escalate to a [senior agent] with the domain and the [internal domain tool] DNS records.</p>
+</div>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Connect a domain using A records - the A-record method and where to read current values.</li>
+<li>[hosting company] guide: IP addresses - explains the IPs are not static and nameservers are preferred.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="connection-configurations">Connection configurations</h2>
+
+<p><strong>Scope: [agent] can handle (explain).</strong> This is the mental model for “where is DNS actually managed?” - the single thing that determines who edits records and whether email is affected.</p>
+
+<div style="background-color:#f5f4f0;padding:24px 12px;border-radius:8px;font-family:inherit">
+<div style="font-size:13px;font-weight:700;color:#333333;margin-bottom:16px;text-align:center">Two ways to connect - where DNS is managed</div>
+<div style="font-size:10px;font-weight:700;color:#2E7D32;margin-bottom:6px">Nameserver method (recommended)</div>
+<table style="width:100%;border-collapse:collapse;border:0;margin-bottom:6px">
+<tbody>
+<tr>
+<td style="border:0;padding:2px">
+<div style="background-color:#4A90D9;color:#ffffff;font-size:9px;font-weight:600;padding:8px 4px;text-align:center;border-radius:8px">At the registrar, set nameservers to ns1/2/3.[hosting-company].com</div>
+</td>
+<td style="border:0;width:18px;text-align:center;color:#bbbbbb;font-weight:700">→</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#2E7D32;color:#ffffff;font-size:9px;font-weight:600;padding:8px 4px;text-align:center;border-radius:8px">DNS zone lives at [hosting company] (managed in the account)</div>
+</td>
+<td style="border:0;width:18px;text-align:center;color:#bbbbbb;font-weight:700">→</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#ffffff;border:1px solid #2E7D32;color:#333333;font-size:9px;padding:8px 4px;text-align:center;border-radius:8px">Site loads; re-add email (MX/SPF) records here or email may break</div>
+</td>
+</tr>
+</tbody>
+</table>
+<div style="font-size:10px;font-weight:700;color:#F9A825;margin:12px 0 6px">A record method (keep DNS elsewhere)</div>
+<table style="width:100%;border-collapse:collapse;border:0">
+<tbody>
+<tr>
+<td style="border:0;padding:2px">
+<div style="background-color:#4A90D9;color:#ffffff;font-size:9px;font-weight:600;padding:8px 4px;text-align:center;border-radius:8px">At the registrar, keep nameservers; set A records + www CNAME from the connection screen</div>
+</td>
+<td style="border:0;width:18px;text-align:center;color:#bbbbbb;font-weight:700">→</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#F9A825;color:#ffffff;font-size:9px;font-weight:600;padding:8px 4px;text-align:center;border-radius:8px">DNS zone stays at the registrar (managed there)</div>
+</td>
+<td style="border:0;width:18px;text-align:center;color:#bbbbbb;font-weight:700">→</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#ffffff;border:1px solid #F9A825;color:#333333;font-size:9px;padding:8px 4px;text-align:center;border-radius:8px">Site loads; existing email and other records are untouched</div>
+</td>
+</tr>
+</tbody>
+</table>
+<div style="margin-top:14px;background-color:#ffffff;border:1px solid #bbbbbb;border-radius:8px;padding:8px;text-align:center;font-size:9px;color:#333333">A subdomain (for example shop.example.com) can be pointed on its own with a CNAME, A record, or nameservers - independent of how the root domain is set up.</div>
+<div style="margin-top:10px;font-size:8px;color:#888888;text-align:center">A-record IP values are not static - read the current values from the connection screen. Nameservers are preferred because the IPs can change.</div>
+</div>
+
+<ul><li><strong>Nameserver method</strong> - DNS zone lives at [hosting company]; the user edits records in the [hosting company] account; email must be re-created here.</li>
+
+<li><strong>A record method</strong> - DNS zone stays at the registrar; the user edits records there; email is unaffected.</li>
+
+<li><strong>Subdomain</strong> - can be mapped independently of the root (see <a href="#subdomain-dns">Subdomain DNS</a>).</li>
+</ul>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Connect an existing domain - compares the two methods.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="dns-record-types">DNS record types</h2>
+
+<p><strong>Scope: [agent] can handle (reference).</strong> When reading [internal domain tool]’s DNS tables, knowing what each record type does tells you whether a record is relevant to the user’s issue.</p>
+
+<figure>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>Points the domain to an IPv4 address.</td>
+</tr>
+<tr>
+<td>AAAA</td>
+<td>Points to an IPv6 address - not used for [hosting company] hosting (see <a href="#ipv6-and-aaaa-records">IPv6 and AAAA records</a>).</td>
+</tr>
+<tr>
+<td>ALIAS</td>
+<td>Points a domain to another name at the zone apex (root domain); functions like a CNAME but is allowed on the root.</td>
+</tr>
+<tr>
+<td>CNAME</td>
+<td>Points a name (e.g. www) at another name.</td>
+</tr>
+<tr>
+<td>MX</td>
+<td>Directs email for the domain to a mail provider.</td>
+</tr>
+<tr>
+<td>TXT</td>
+<td>Holds text values such as SPF and domain verification.</td>
+</tr>
+<tr>
+<td>NS</td>
+<td>Sets which nameservers are authoritative for the domain.</td>
+</tr>
+<tr>
+<td>CAA</td>
+<td>Lists which certificate authorities may issue SSL for the domain (see the related SSL and HTTPS guide).</td>
+</tr>
+<tr>
+<td>SRV</td>
+<td>Points a service to a host and port.</td>
+</tr>
+</tbody>
+</table>
+</figure>
+
+<p>DNS records are managed wherever the domain’s nameservers point. Read them in [internal domain tool]’s Public DNS records and [hosting company] DNS records tables.</p>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Manage your DNS records - add, edit, and restore default records.</li>
+<li>[hosting company] guide: Add a new DNS record - the per-record steps.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="dns-propagation">DNS propagation</h2>
+
+<p><strong>Scope: [agent] can handle (explain).</strong> Most “<em>I changed it and nothing happened</em>” tickets are propagation, not a misconfiguration. Setting the expectation prevents the user from re-editing records and restarting the clock.</p>
+
+<div style="background-color:#f5f4f0;padding:24px 12px;border-radius:8px;font-family:inherit">
+<div style="font-size:13px;font-weight:700;color:#333333;margin-bottom:16px;text-align:center">DNS propagation - what happens after a record changes</div>
+<table style="width:100%;border-collapse:collapse;border:0">
+<tbody>
+<tr>
+<td style="border:0;padding:0 2px 6px;text-align:center;font-size:9px;font-weight:700;color:#555555">Change saved (0h)</td>
+<td style="border:0;padding:0 2px 6px;text-align:center;font-size:9px;font-weight:700;color:#555555">Propagating (up to 72h)</td>
+<td style="border:0;padding:0 2px 6px;text-align:center;font-size:9px;font-weight:700;color:#555555">Live everywhere</td>
+</tr>
+<tr>
+<td style="border:0;padding:2px">
+<div style="background-color:#F5A623;color:#ffffff;font-size:10px;font-weight:700;padding:10px 4px;text-align:center;border-radius:8px 0 0 8px">Record updated</div>
+</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#4A90D9;color:#ffffff;font-size:10px;font-weight:700;padding:10px 4px;text-align:center">Propagating</div>
+</td>
+<td style="border:0;padding:2px">
+<div style="background-color:#2E7D32;color:#ffffff;font-size:10px;font-weight:700;padding:10px 4px;text-align:center;border-radius:0 8px 8px 0">Live</div>
+</td>
+</tr>
+<tr>
+<td style="border:0;padding:6px 3px;vertical-align:top;text-align:center;font-size:9px;color:#333333;line-height:1.35">Nameserver or DNS record saved at the registrar or in the account</td>
+<td style="border:0;padding:6px 3px;vertical-align:top;text-align:center;font-size:9px;color:#333333;line-height:1.35">Results look inconsistent worldwide; some see the new value, some the old - this is normal</td>
+<td style="border:0;padding:6px 3px;vertical-align:top;text-align:center;font-size:9px;color:#333333;line-height:1.35">The change is in effect everywhere; status shows Active</td>
+</tr>
+</tbody>
+</table>
+<div style="margin-top:12px;background-color:#ffffff;border:1px solid #C62828;border-radius:8px;padding:8px;text-align:center"><span style="color:#C62828;font-size:10px;font-weight:700">Do not re-change records mid-propagation</span> <span style="font-size:9px;color:#333333"> - repeated edits restart the wait. Confirm the records are correct, then allow the full 72h before troubleshooting further.</span></div>
+<div style="margin-top:12px;font-size:9px;color:#555555;text-align:center"><span style="margin:0 8px"><span style="color:#F5A623">■</span> Change saved</span><span style="margin:0 8px"><span style="color:#4A90D9">■</span> Propagating</span><span style="margin:0 8px"><span style="color:#2E7D32">■</span> Live</span></div>
+</div>
+
+<p>A DNS change (nameservers or records) takes up to 72 hours to take effect across the internet. During that window results look inconsistent - some locations see the new value, some the old. That is normal.</p>
+
+<p><strong>Common scenario - “<em>I updated my DNS but the site still shows the old thing</em>.”</strong></p>
+
+<ol><li>In [internal domain tool], confirm the records are actually correct now.</li>
+
+<li>Confirm when the change was made - if it is within 72 hours, propagation is still in progress.</li>
+
+<li>Tell the user to wait out the window and avoid making further changes, which restart propagation.</li>
+
+<li>Use the Check DNS Propagation link in [internal domain tool] to confirm progress.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p>Thanks for your patience. DNS changes are not instant - they can take up to 72 hours to update everywhere on the internet, and during that time some people see the new version while others still see the old one. That is completely normal. Your records look correct, so the best step now is to wait out that window without making more changes, since each new edit restarts the clock. I will check it again with you after it has had time to settle.</p>
+</blockquote>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Manage your DNS records - notes the up-to-72-hour propagation time.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="ipv6-and-aaaa-records">IPv6 and AAAA records</h2>
+
+<p><strong>Scope: [agent] investigates, may escalate.</strong> A leftover or misconfigured AAAA record is a real, easy-to-miss cause of a connected domain not loading - because [hosting company] hosting does not use IPv6.</p>
+
+<p><strong>What to check</strong></p>
+
+<ol><li>Open [internal domain tool] and look at the Public DNS records for an <strong>AAAA</strong> record on the root or www.</li>
+
+<li>[hosting company] hosting does not support IPv6, so an AAAA record cannot point the domain at the [hosting company] site - it sends IPv6 visitors nowhere useful.</li>
+
+<li>The fix is to remove the AAAA record (and rely on the A records / nameservers).</li>
+</ol>
+
+<div class="redacted">[hidden, screenshot of internal tool]</div>
+
+<p><strong>Common scenario - “<em>Some visitors can’t reach my site after connecting.</em>”</strong></p>
+
+<ol><li>In [internal domain tool], check for an AAAA record on the domain.</li>
+
+<li>If present, explain it points IPv6 traffic away from the [hosting company] site.</li>
+
+<li>Have the user remove the AAAA record at wherever DNS is managed (account or registrar).</li>
+
+<li>Allow propagation, then confirm the site loads.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for the details - this is a known and fixable cause. Your domain has an AAAA record, which is for IPv6 addresses, and [hosting company] sites are not served over IPv6. That record can stop some visitors from reaching your site. </em></p>
+
+<p><em>The fix is to remove the AAAA record from your DNS; your A records will continue to handle traffic correctly. After you remove it, allow a little time for the change to take effect and the site should load for everyone.</em></p>
+</blockquote>
+
+<div style="background-color:#e6f2fb">
+<p><strong>When to escalate:</strong> if there is no stray AAAA record, the A records/nameservers are correct, propagation has passed, and the site still does not load, escalate to a [senior agent] with the [internal domain tool] DNS records.</p>
+</div>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Manage your DNS records - editing and removing records.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="subdomain-dns">Subdomain DNS</h2>
+
+<p><strong>Scope: [agent] investigates, may escalate.</strong> A subdomain (for example shop.example.com) can be pointed independently of the root domain, which trips users up when the root and subdomain are managed in different places.</p>
+
+<p><strong>What to check</strong></p>
+
+<ol><li>In [internal domain tool], look up the records for the specific subdomain, not just the root.</li>
+
+<li>A subdomain can be connected with a CNAME, an A record, or its own nameservers, regardless of how the root is set up.</li>
+
+<li>Records are managed wherever that subdomain’s nameservers point - which may differ from the root.</li>
+</ol>
+
+<div class="redacted">[hidden, screenshot of internal tool]</div>
+
+<h3 id="common-scenarios"><strong>Common scenarios</strong></h3>
+
+<p><strong>Scenario 1 - user wants a subdomain to point to their [hosting company] site.</strong></p>
+
+<ol><li>Confirm the root domain is registered or connected.</li>
+
+<li>Guide them to connect the subdomain using a CNAME, A record, or nameservers per the support doc.</li>
+
+<li>Allow up to 72 hours for propagation.</li>
+</ol>
+
+<p><strong>Scenario 2 - “<em>My main domain name works but my subdomain doesn’t (or vice versa).</em>”</strong></p>
+
+<ol><li>In [internal domain tool], check the subdomain’s records separately from the main domain.</li>
+
+<li>Explain that the subdomain may be managed in a different place than the main domain name, so a fix on one does not affect the other.</li>
+
+<li>Guide the user to set the subdomain’s record where that subdomain’s DNS is managed.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for reaching out about your subdomain. A subdomain can be pointed on its own, separately from your main domain - using a CNAME, an A record, or its own name servers. That is why the root domain and the subdomain can behave differently. </em></p>
+
+<p><em>Let me confirm where your subdomain’s DNS is managed, and I will guide you to the exact record to add so it points where you want.</em></p>
+</blockquote>
+
+<div style="background-color:#e6f2fb">
+<p><strong>When to escalate:</strong> if the subdomain’s records are correct and propagation has passed but it still does not resolve, escalate to a [senior agent] with the subdomain and its [internal domain tool] records.</p>
+</div>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Connect a subdomain to [hosting company] - for pointing a subdomain at a [hosting company] site.</li>
+<li>[hosting company] guide: Connect a subdomain to an external site - for pointing a [hosting company]-managed subdomain elsewhere.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="default-dns-records-for-external-hosts">Default DNS records for external hosts</h2>
+
+<p><strong>Scope: [agent] can handle (guide).</strong> When a user wants their domain to point at an external host (not [hosting company]), they need that host’s records. Those values differ by provider and change over time, so point the user to the authoritative source rather than a stored list.</p>
+
+<ul><li>Have the user get the required records from <strong>their host’s own documentation or dashboard</strong>, or from the <strong>connection screen</strong> if connecting to [hosting company].</li>
+
+<li>Do not quote fixed per-host values from memory - provider records and even [hosting company] IPs change, so a stored table goes stale.</li>
+
+<li>In [internal domain tool], confirm what records currently exist so you can tell the user what to change.</li>
+</ul>
+
+<p><strong>Common scenario - “<em>What DNS records do I need for [host]?</em>”</strong></p>
+
+<ol><li>Ask which host the domain should point to.</li>
+
+<li>Direct the user to that host’s current setup docs for the exact records (and to the connection screen for [hosting company] values).</li>
+
+<li>In [internal domain tool], confirm the current records and identify what to add or replace.</li>
+
+<li>Set the propagation expectation.</li>
+</ol>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Manage your DNS records - how to add the records the host specifies.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="cloudflare-proxy">Cloudflare proxy and [hosting company]</h2>
+
+<p><strong>Scope: [agent] investigates, may escalate.</strong> A common misconception is that Cloudflare is incompatible with [hosting company]. It is compatible, with conditions - and the proxy is the usual reason SSL will not provision.</p>
+
+<p><strong>What to check</strong></p>
+
+<ol><li>In [internal domain tool], check whether the domain uses Cloudflare nameservers.</li>
+
+<li>The site must be on a <strong>root domain or a first-level subdomain</strong> for Cloudflare to work with [hosting company].</li>
+
+<li>For SSL to provision, the record pointing to [hosting company] must be set to <strong>DNS-only</strong> (grey cloud) - the orange-cloud proxy blocks provisioning. After SSL is active, the proxy can be re-enabled.</li>
+</ol>
+
+<p><strong>Common scenario - “<em>I use Cloudflare and my SSL won’t activate / site won’t secure.</em>”</strong></p>
+
+<ol><li>Confirm the domain is on a root or first-level subdomain.</li>
+
+<li>Have the user set the DNS record pointing to [hosting company] to DNS-only (grey cloud) in the Cloudflare dashboard.</li>
+
+<li>Allow SSL to provision, then have them re-enable the proxy (orange cloud) if they want it.</li>
+
+<li>For the SSL-provisioning specifics, see the related SSL and HTTPS guide.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for letting me know you use Cloudflare - it does work with [hosting company] sites. Two things to check: your site should be on a root domain or a first-level subdomain, and for your SSL certificate to be issued, the DNS record pointing to [hosting company] needs to be set to “DNS only” (the grey cloud) rather than proxied. </em></p>
+
+<p><em>Once the certificate is active, you can switch the proxy back on. I can walk you through where that setting is in your Cloudflare dashboard.</em></p>
+</blockquote>
+
+<div style="background-color:#e6f2fb">
+<p><strong>When to escalate:</strong> if the domain is on a root/first-level subdomain, the record is set to DNS-only, propagation has passed, and SSL still will not provision, follow the SSL and HTTPS guide’s escalation path to a [senior agent].</p>
+</div>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Configure Cloudflare for your site - Cloudflare setup with [hosting company], including DNS-only mode for SSL.</li>
+<li>[hosting company] guide: Manage your DNS records - for the records involved.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="site-redirect-vs-domain-forwarding">Site redirect vs domain forwarding</h2>
+
+<p><strong>Scope: [agent] can handle.</strong> These two are easy to confuse. The deciding factor is what the user is redirecting from.</p>
+
+<ul><li><strong>Forward a domain</strong> - the user owns a custom domain or subdomain and wants it to send visitors to another URL. Default redirect is 307 Temporary; 301 Permanent is available in advanced settings.</li>
+
+<li><strong>Site Redirect</strong> - the user wants their *.[hosting-company].com address to send visitors to another site.</li>
+</ul>
+
+<h3 id="common-scenarios"><strong>Common scenarios</strong></h3>
+
+<p><strong>Scenario 1 - “<em>I want my custom domain to redirect to another site.</em>”</strong></p>
+
+<ol><li>Confirm the source is a custom domain or subdomain (not a *.[hosting-company].com address).</li>
+
+<li>Guide the user to set up domain forwarding for it.</li>
+
+<li>Note the default is a 307 temporary redirect, switchable to 301 permanent in advanced settings.</li>
+</ol>
+
+<p><strong>Scenario 2 - “<em>I want my old yourblog.[hosting-company].com address to point to my new site.</em>”</strong></p>
+
+<ol><li>Confirm the source is a *.[hosting-company].com address.</li>
+
+<li>Guide the user to the Site Redirect option instead of domain forwarding.</li>
+</ol>
+
+<p><strong>Suggested reply:</strong></p>
+
+<blockquote><p><em>Thanks for the question. The right tool depends on what you are redirecting from. If it is your custom domain or a subdomain, you will set up domain forwarding, which by default is a temporary redirect and can be switched to permanent in the advanced settings. </em></p>
+
+<p><em>If it is your [hosting company] address (the one ending in .[hosting-company].com), you will use the Site Redirect option instead. Let me know which one applies and I will point you to the exact setting.</em></p>
+</blockquote>
+
+<div style="background-color:#e8f5e9">
+<p><strong>Helpful Support Guides</strong></p>
+<ul>
+<li>[hosting company] guide: Forward a domain - for a custom domain or subdomain.</li>
+<li>[hosting company] guide: Redirect a [hosting company] site address - for a *.[hosting-company].com address.</li>
+</ul>
+</div>
+
+<hr />
+
+<h2 id="quick-reference">Quick Reference</h2>
+
+<figure><table><thead><tr><th>User says</th><th>Check</th><th>Do</th></tr></thead><tbody><tr><td>“Connect my domain”</td><td>[internal domain tool]: Current Nameservers</td><td>Nameserver method (recommended). See <a href="#nameserver-based-connection">Nameserver-based connection</a></td></tr><tr><td>“Keep my email / can’t change NS”</td><td>Needs DNS at registrar?</td><td>A record method. See <a href="#a-record-connection">A record connection</a></td></tr><tr><td>“Where is my DNS managed?”</td><td>NS = [hosting company] or registrar?</td><td>Explain the two configs. See <a href="#connection-configurations">Connection configurations</a></td></tr><tr><td>“Add/change a DNS record”</td><td>[internal domain tool]: DNS records</td><td>Guide the edit. See <a href="#dns-record-types">DNS record types</a></td></tr><tr><td>“Changed it, nothing happened”</td><td>When changed? records correct?</td><td>Propagation, up to 72h. See <a href="#dns-propagation">DNS propagation</a></td></tr><tr><td>“Site won’t load for some”</td><td>[internal domain tool]: stray AAAA</td><td>Remove the AAAA record. See <a href="#ipv6-and-aaaa-records">IPv6 and AAAA records</a></td></tr><tr><td>“Set up a subdomain”</td><td>[internal domain tool]: subdomain records</td><td>CNAME/A/NS for the subdomain. See <a href="#subdomain-dns">Subdomain DNS</a></td></tr><tr><td>“Records for my host?”</td><td>Which host</td><td>Refer to host + connection screen. See <a href="#default-dns-records-for-external-hosts">Default DNS records for external hosts</a></td></tr><tr><td>“I use Cloudflare”</td><td>[internal domain tool]: Cloudflare NS</td><td>Root/first-level; DNS-only for SSL. See <a href="#cloudflare-proxy">Cloudflare proxy and [hosting company]</a></td></tr><tr><td>“Redirect my domain/address”</td><td>Custom domain vs *.[hosting-company].com</td><td>Forward vs Site Redirect. See <a href="#site-redirect-vs-domain-forwarding">Site redirect vs domain forwarding</a></td></tr></tbody></table></figure>
+
+</body></html>
